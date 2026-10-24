@@ -26,7 +26,6 @@ pub enum BarStyle {
 
 pub struct Theme {
     pub key: &'static str,
-    #[allow(dead_code)] // usato solo dal pannello
     pub label: &'static str,
     pub bg: Rgb565,
     pub card: Rgb565,

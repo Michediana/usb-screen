@@ -61,7 +61,6 @@ pub fn request_stop() -> bool {
 }
 
 /// `true` se c'è un'istanza in esecuzione (l'evento esiste finché il processo è vivo).
-#[allow(dead_code)] // usata solo dal pannello
 pub fn is_running() -> bool {
     let name = wide(EVENT_NAME);
     unsafe {

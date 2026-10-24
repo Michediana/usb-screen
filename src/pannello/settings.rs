@@ -1,7 +1,7 @@
 //! Impostazioni della dashboard, salvate in `%APPDATA%\usb-screen\impostazioni.txt`
 //! come righe `chiave=valore` e tradotte negli argomenti di `usb-screen.exe`.
 
-use crate::theme;
+use usb_screen::theme;
 use std::path::PathBuf;
 use std::{fs, io};
 
@@ -90,7 +90,12 @@ impl Settings {
 
     /// Argomenti per `usb-screen.exe` (vedi l'intestazione di `src/main.rs`).
     pub fn args(&self) -> Vec<String> {
-        let mut args = vec![self.brightness.to_string(), format!("hz={}", self.hz), format!("tema={}", self.theme)];
+        let mut args = vec![
+            self.brightness.to_string(),
+            format!("hz={}", self.hz),
+            format!("tema={}", self.theme),
+            format!("layout={}", layout_path().display()),
+        ];
         args.extend(self.port.clone());
         match self.orientation {
             Orientation::Landscape => {}
@@ -105,6 +110,11 @@ impl Settings {
 /// Cartella di impostazioni e registro.
 pub fn dir() -> PathBuf {
     std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("usb-screen")
+}
+
+/// Scritto dall'editor; la dashboard lo ricarica quando cambia.
+pub fn layout_path() -> PathBuf {
+    dir().join("layout.txt")
 }
 
 pub fn log_path() -> PathBuf {

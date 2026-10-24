@@ -26,6 +26,11 @@ impl Frame {
         Self { w, h, buf: vec![0; w * h], sent: None, forced: None, next_forced: 0 }
     }
 
+    /// Pixel RGB565 riga per riga (usato dall'anteprima del pannello).
+    pub fn pixels(&self) -> &[u16] {
+        &self.buf
+    }
+
     /// Al prossimo `flush` rimanda per intero la fascia successiva (a rotazione).
     /// Chiamato una volta al secondo, ripulisce tutto lo schermo da eventuali errori
     /// di trasmissione senza i ~2 s di blocco di un ridisegno completo.

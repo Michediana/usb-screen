@@ -1,4 +1,5 @@
-//! Pannello di controllo della dashboard: avvio/arresto, impostazioni e avvio automatico.
+//! Pannello di controllo della dashboard: avvio/arresto, impostazioni, avvio automatico
+//! e editor del layout.
 //!
 //! Uso: usb-screen-pannello            (apre la finestra)
 //!      usb-screen-pannello --avvio    (avvia la dashboard con le impostazioni salvate ed esce;
@@ -8,19 +9,16 @@
 
 mod autostart;
 mod dashboard;
+mod editor;
 mod settings;
-#[allow(dead_code)]
-#[path = "../shutdown.rs"]
-mod shutdown;
-#[allow(dead_code)]
-#[path = "../theme.rs"]
-mod theme;
 
 use eframe::egui::{self, Color32, RichText};
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+use editor::Editor;
 use settings::{Orientation, Settings};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use usb_screen::theme;
 
 const USB_VID: u16 = 0x1A86;
 const USB_PID: u16 = 0x5722;
@@ -33,13 +31,21 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([440.0, 600.0]).with_min_inner_size([380.0, 460.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 860.0]).with_min_inner_size([520.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native("USB Screen", options, Box::new(|_| Ok(Box::new(Panel::new()))))
 }
 
+#[derive(PartialEq)]
+enum Tab {
+    General,
+    Layout,
+}
+
 struct Panel {
+    tab: Tab,
+    editor: Editor,
     /// Impostazioni in modifica e quelle salvate su disco, per sapere se c'è qualcosa da applicare.
     edit: Settings,
     saved: Settings,
@@ -58,6 +64,8 @@ impl Panel {
     fn new() -> Self {
         let saved = Settings::load();
         let mut panel = Self {
+            tab: Tab::General,
+            editor: Editor::new(),
             edit: saved.clone(),
             saved,
             autostart: autostart::is_enabled(),
@@ -271,11 +279,23 @@ impl eframe::App for Panel {
             ui.add_space(6.0);
             self.status(ui);
             ui.separator();
-            ui.label(RichText::new("Impostazioni").strong());
-            ui.add_space(2.0);
-            self.settings(ui);
-            ui.separator();
-            self.log(ui);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::General, RichText::new("Impostazioni").strong());
+                ui.selectable_value(&mut self.tab, Tab::Layout, RichText::new("Layout").strong());
+            });
+            ui.add_space(4.0);
+            match self.tab {
+                Tab::General => {
+                    self.settings(ui);
+                    ui.separator();
+                    self.log(ui);
+                }
+                Tab::Layout => {
+                    let theme = theme::find(&self.edit.theme).unwrap_or(&theme::ALL[0]);
+                    let portrait = matches!(self.edit.orientation, Orientation::Portrait | Orientation::ReversePortrait);
+                    self.editor.ui(ui, theme, portrait, self.running);
+                }
+            }
         });
     }
 }

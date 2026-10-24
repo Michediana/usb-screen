@@ -2,7 +2,7 @@
 //! Gira senza finestra; il suo output finisce nel registro `dashboard.log`.
 
 use crate::settings::{self, Settings};
-use crate::shutdown;
+use usb_screen::shutdown;
 use std::fs::{self, File};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
