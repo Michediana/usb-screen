@@ -4,6 +4,7 @@
 //!      cargo run --release -- stop    (ferma in modo pulito l'istanza in esecuzione)
 //! Senza porta, lo schermo viene cercato automaticamente (VID 1A86, PID 5722).
 //! Predefinito orizzontale (480×320); "v" passa in verticale, "inv" ruota di 180°.
+//! Impostazioni e avvio con Windows si gestiscono dal pannello: usb-screen-pannello.
 
 mod cpufreq;
 mod frame;

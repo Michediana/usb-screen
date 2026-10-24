@@ -60,6 +60,20 @@ pub fn request_stop() -> bool {
     }
 }
 
+/// `true` se c'è un'istanza in esecuzione (l'evento esiste finché il processo è vivo).
+#[allow(dead_code)] // usata solo dal pannello
+pub fn is_running() -> bool {
+    let name = wide(EVENT_NAME);
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+        if event.is_null() {
+            return false;
+        }
+        CloseHandle(event);
+        true
+    }
+}
+
 unsafe extern "system" fn on_ctrl(_ctrl_type: u32) -> i32 {
     unsafe { SetEvent(EVENT.load(Ordering::SeqCst) as HANDLE) };
     // Gestito: il ciclo principale esce da solo dopo il fotogramma in corso.

@@ -5,9 +5,14 @@ edition = "2024"
 
 [dependencies]
 chrono = "0.4.45"
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow"] }
 embedded-graphics = "0.8.2"
 nvml-wrapper = "0.13.0"
 profont = "0.7.0"
 serialport = "4.10.1"
 sysinfo = "0.39.6"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Performance", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Performance", "Win32_System_Registry", "Win32_System_Threading"] }
+
+[[bin]]
+name = "usb-screen-pannello"
+path = "src/pannello/main.rs"

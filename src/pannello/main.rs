@@ -1,0 +1,248 @@
+//! Pannello di controllo della dashboard: avvio/arresto, impostazioni e avvio automatico.
+//!
+//! Uso: usb-screen-pannello            (apre la finestra)
+//!      usb-screen-pannello --avvio    (avvia la dashboard con le impostazioni salvate ed esce;
+//!                                      è il comando registrato per l'avvio con Windows)
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod autostart;
+mod dashboard;
+mod settings;
+#[allow(dead_code)]
+#[path = "../shutdown.rs"]
+mod shutdown;
+
+use eframe::egui::{self, Color32, RichText};
+use settings::{Orientation, Settings};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const USB_VID: u16 = 0x1A86;
+const USB_PID: u16 = 0x5722;
+
+fn main() -> eframe::Result {
+    if std::env::args().any(|a| a == autostart::FLAG) {
+        if !dashboard::is_running() {
+            dashboard::start(&Settings::load()).ok();
+        }
+        return Ok(());
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([440.0, 600.0]).with_min_inner_size([380.0, 460.0]),
+        ..Default::default()
+    };
+    eframe::run_native("USB Screen", options, Box::new(|_| Ok(Box::new(Panel::new()))))
+}
+
+struct Panel {
+    /// Impostazioni in modifica e quelle salvate su disco, per sapere se c'è qualcosa da applicare.
+    edit: Settings,
+    saved: Settings,
+    autostart: bool,
+    ports: Vec<String>,
+    detected: Option<String>,
+    running: bool,
+    log: String,
+    last_poll: Instant,
+    /// Avvio/arresto in corso su un altro thread (l'arresto può richiedere qualche secondo).
+    job: Option<JoinHandle<Result<(), String>>>,
+    message: Option<(String, bool)>,
+}
+
+impl Panel {
+    fn new() -> Self {
+        let saved = Settings::load();
+        let mut panel = Self {
+            edit: saved.clone(),
+            saved,
+            autostart: autostart::is_enabled(),
+            ports: Vec::new(),
+            detected: None,
+            running: false,
+            log: String::new(),
+            last_poll: Instant::now(),
+            job: None,
+            message: None,
+        };
+        panel.scan_ports();
+        panel.poll();
+        panel
+    }
+
+    fn scan_ports(&mut self) {
+        let ports = serialport::available_ports().unwrap_or_default();
+        self.detected = ports.iter().find_map(|p| match &p.port_type {
+            serialport::SerialPortType::UsbPort(info) if info.vid == USB_VID && info.pid == USB_PID => Some(p.port_name.clone()),
+            _ => None,
+        });
+        self.ports = ports.into_iter().map(|p| p.port_name).collect();
+    }
+
+    /// Stato della dashboard e coda del registro.
+    fn poll(&mut self) {
+        self.running = dashboard::is_running();
+        let text = std::fs::read_to_string(settings::log_path()).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        self.log = lines[lines.len().saturating_sub(200)..].join("\n");
+        self.last_poll = Instant::now();
+    }
+
+    fn spawn(&mut self, ok: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        self.message = Some((ok.into(), false));
+        self.job = Some(std::thread::spawn(f));
+    }
+
+    fn finish_job(&mut self) {
+        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            match self.job.take().unwrap().join() {
+                Ok(Err(e)) => self.message = Some((e, true)),
+                Err(_) => self.message = Some(("operazione interrotta".into(), true)),
+                Ok(Ok(())) => {}
+            }
+            self.poll();
+        }
+    }
+
+    fn status(&mut self, ui: &mut egui::Ui) {
+        let busy = self.job.is_some();
+        ui.horizontal(|ui| {
+            ui.label("Dashboard:");
+            if busy {
+                ui.spinner();
+            } else if self.running {
+                ui.label(RichText::new("in esecuzione").color(Color32::from_rgb(90, 200, 90)).strong());
+            } else {
+                ui.label(RichText::new("ferma").color(Color32::GRAY).strong());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if self.running {
+                        if ui.button("Ferma").clicked() {
+                            self.spawn("Arresto in corso...", dashboard::stop);
+                        }
+                        if ui.button("Riavvia").clicked() {
+                            let s = self.saved.clone();
+                            self.spawn("Riavvio in corso...", move || dashboard::restart(&s));
+                        }
+                    } else if ui.button("Avvia").clicked() {
+                        let s = self.saved.clone();
+                        self.spawn("Avvio in corso...", move || dashboard::start(&s));
+                    }
+                });
+            });
+        });
+        if let Some((msg, is_err)) = &self.message {
+            let color = if *is_err { Color32::from_rgb(230, 90, 90) } else { ui.visuals().weak_text_color() };
+            ui.label(RichText::new(msg).color(color));
+        }
+        ui.add_space(4.0);
+        if ui.checkbox(&mut self.autostart, "Avvia con Windows").changed() {
+            if let Err(e) = autostart::set_enabled(self.autostart) {
+                self.message = Some((e, true));
+            }
+            self.autostart = autostart::is_enabled();
+        }
+    }
+
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("impostazioni").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Porta");
+            ui.horizontal(|ui| {
+                let auto = match &self.detected {
+                    Some(p) => format!("Automatica ({p})"),
+                    None => "Automatica (schermo non trovato)".into(),
+                };
+                egui::ComboBox::from_id_salt("porta")
+                    .width(220.0)
+                    .selected_text(self.edit.port.clone().unwrap_or_else(|| auto.clone()))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.edit.port, None, auto);
+                        for p in &self.ports {
+                            ui.selectable_value(&mut self.edit.port, Some(p.clone()), p);
+                        }
+                    });
+                if ui.button("Aggiorna").on_hover_text("Cerca di nuovo le porte seriali").clicked() {
+                    self.scan_ports();
+                }
+            });
+            ui.end_row();
+
+            ui.label("Luminosità");
+            ui.add(egui::Slider::new(&mut self.edit.brightness, 0..=100).suffix(" %"));
+            ui.end_row();
+
+            ui.label("Aggiornamento");
+            ui.add(egui::Slider::new(&mut self.edit.hz, 1..=5).suffix(" Hz"));
+            ui.end_row();
+
+            ui.label("Orientamento");
+            egui::ComboBox::from_id_salt("orientamento").width(220.0).selected_text(self.edit.orientation.label()).show_ui(ui, |ui| {
+                for o in Orientation::ALL {
+                    ui.selectable_value(&mut self.edit.orientation, o, o.label());
+                }
+            });
+            ui.end_row();
+        });
+
+        ui.add_space(6.0);
+        let changed = self.edit != self.saved;
+        ui.horizontal(|ui| {
+            let label = if self.running { "Salva e riavvia" } else { "Salva" };
+            if ui.add_enabled(changed && self.job.is_none(), egui::Button::new(label)).clicked() {
+                match self.edit.save() {
+                    Ok(()) => {
+                        self.saved = self.edit.clone();
+                        if self.running {
+                            let s = self.saved.clone();
+                            self.spawn("Riavvio con le nuove impostazioni...", move || dashboard::restart(&s));
+                        } else {
+                            self.message = Some(("Impostazioni salvate.".into(), false));
+                        }
+                    }
+                    Err(e) => self.message = Some((format!("salvataggio non riuscito: {e}"), true)),
+                }
+            }
+            if ui.add_enabled(changed, egui::Button::new("Annulla")).clicked() {
+                self.edit = self.saved.clone();
+            }
+        });
+    }
+
+    fn log(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Registro").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Apri cartella").clicked() {
+                    std::process::Command::new("explorer").arg(settings::dir()).spawn().ok();
+                }
+            });
+        });
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
+            let text = if self.log.is_empty() { "(vuoto)" } else { &self.log };
+            ui.label(RichText::new(text).monospace().small());
+        });
+    }
+}
+
+impl eframe::App for Panel {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.finish_job();
+        if self.last_poll.elapsed() >= Duration::from_millis(500) {
+            self.poll();
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading("USB Screen");
+            ui.add_space(6.0);
+            self.status(ui);
+            ui.separator();
+            ui.label(RichText::new("Impostazioni").strong());
+            ui.add_space(2.0);
+            self.settings(ui);
+            ui.separator();
+            self.log(ui);
+        });
+    }
+}
