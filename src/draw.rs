@@ -68,6 +68,20 @@ pub fn render_stopped<D: DrawTarget<Color = Rgb565>>(fb: &mut D, t: &Theme) {
     Canvas { fb, t }.text("Dashboard ferma", cx, cy - 15, &PROFONT_18_POINT, t.dim, Alignment::Center);
 }
 
+/// Avviso disegnato sopra l'ultimo fotogramma prima dello standby. Non si ripulisce lo
+/// schermo: così cambia solo il riquadro centrale e l'invio sta nei ~2 s concessi da Windows.
+pub fn render_standby<D: DrawTarget<Color = Rgb565>>(fb: &mut D, t: &Theme) {
+    let size = fb.bounding_box().size;
+    let (w, h) = (size.width.min(260), 70);
+    let p = Panel { x: (size.width - w) as i32 / 2, y: (size.height - h) as i32 / 2, w, h };
+    let mut c = Canvas { fb, t };
+    // Solo il colore di fondo del tema sotto la scritta, così resta leggibile sopra i widget.
+    c.fill(Rectangle::new(Point::new(p.x, p.y), Size::new(w, h)), t.bg);
+    let cx = p.x + w as i32 / 2;
+    c.text("PC in standby", cx, p.y + 14, &PROFONT_18_POINT, t.text, Alignment::Center);
+    c.text(&format!("dalle {}", Local::now().format("%H:%M")), cx, p.y + 40, &PROFONT_12_POINT, t.dim, Alignment::Center);
+}
+
 /// Posizione di un riquadro della dashboard; `left`/`right` sono i margini interni del testo.
 #[derive(Clone, Copy)]
 struct Panel {

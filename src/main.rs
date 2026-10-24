@@ -2,6 +2,7 @@
 //!
 //! Uso: cargo run --release -- [PORTA] [LUMINOSITÀ%] [hz=1..5] [tema=NOME] [layout=FILE] [v] [inv]
 //!      cargo run --release -- stop    (ferma in modo pulito l'istanza in esecuzione)
+//! Prima dello standby del PC sullo schermo compare un avviso (vedi `standby.rs`).
 //! Senza porta, lo schermo viene cercato automaticamente (VID 1A86, PID 5722).
 //! Predefinito orizzontale (480×320); "v" passa in verticale, "inv" ruota di 180°.
 //! Con layout=FILE i widget seguono quel file (vedi `layout.rs`), ricaricato quando cambia.
@@ -16,6 +17,7 @@ use usb_screen::frame::Frame;
 use usb_screen::layout::{Layout, Widget};
 use usb_screen::screen::{Orientation, Screen};
 use usb_screen::shutdown::{self, Shutdown};
+use usb_screen::standby::{Standby, Wake};
 use usb_screen::stats::Stats;
 use usb_screen::theme::{self, Theme};
 
@@ -36,6 +38,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("La dashboard è già in esecuzione (per fermarla: usb-screen stop).");
         return Ok(());
     };
+    let standby = Standby::install();
+    if standby.is_none() {
+        eprintln!("Avviso di standby non disponibile.");
+    }
 
     // Argomenti in qualsiasi ordine: un numero è la luminosità, "hz=N" la frequenza di
     // aggiornamento, "tema=NOME" i colori, "v" e "inv" l'orientamento, il resto è la porta.
@@ -86,8 +92,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         let mut d = Dashboard { stats: &mut stats, history: &mut history, layout: &mut layout, theme };
-        match run(&port, brightness, orientation, hz, &mut d, &stop) {
-            Ok(()) => break,
+        match run(&port, brightness, orientation, hz, &mut d, &stop, standby.as_ref()) {
+            Ok(Exit::Stopped) => break,
+            // Dopo lo standby la porta USB può essere stata reimpostata: si riparte da capo.
+            Ok(Exit::Resumed) => println!("Ripresa dallo standby, riconnessione..."),
             Err(e) => {
                 eprintln!("Errore su {port}: {e}. Riconnessione tra 3 secondi...");
                 if stop.wait(retry) {
@@ -140,7 +148,12 @@ struct Dashboard<'a> {
     theme: &'static Theme,
 }
 
-/// Disegna finché non viene chiesto l'arresto (allora restituisce `Ok`).
+enum Exit {
+    Stopped,
+    Resumed,
+}
+
+/// Disegna finché non viene chiesto l'arresto o il PC non torna dallo standby.
 fn run(
     port: &str,
     brightness: u8,
@@ -148,7 +161,8 @@ fn run(
     hz: u32,
     d: &mut Dashboard,
     stop: &Shutdown,
-) -> Result<(), Box<dyn std::error::Error>> {
+    standby: Option<&Standby>,
+) -> Result<Exit, Box<dyn std::error::Error>> {
     println!("Apro {port} ({hz} Hz)...");
     let mut screen = Screen::open(port)?;
     screen.screen_on()?;
@@ -198,10 +212,32 @@ fn run(
         // L'attesa è anche l'unico punto in cui si esce: mai a metà di un invio.
         let sub = Local::now().timestamp_subsec_millis().min(999);
         let ms = ((sub / period_ms + 1) * period_ms).min(1000) - sub;
-        if stop.wait(Duration::from_millis(ms as u64)) {
-            draw::render_stopped(&mut frame, d.theme);
-            frame.flush(&mut screen)?;
-            return Ok(());
+        let timeout = Duration::from_millis(ms as u64);
+        let wake = match standby {
+            Some(s) => s.wait(stop, timeout),
+            None if stop.wait(timeout) => Wake::Stop,
+            None => Wake::Timeout,
+        };
+        match (wake, standby) {
+            (Wake::Timeout, _) => {}
+            (Wake::Suspend, Some(s)) => {
+                println!("PC in standby.");
+                draw::render_standby(&mut frame, d.theme);
+                // Anche se l'invio fallisce bisogna lasciar proseguire la sospensione.
+                let sent = frame.flush(&mut screen);
+                if s.sleep_until_resumed(stop) {
+                    return Ok(Exit::Resumed);
+                }
+                sent?;
+                draw::render_stopped(&mut frame, d.theme);
+                frame.flush(&mut screen)?;
+                return Ok(Exit::Stopped);
+            }
+            _ => {
+                draw::render_stopped(&mut frame, d.theme);
+                frame.flush(&mut screen)?;
+                return Ok(Exit::Stopped);
+            }
         }
     }
 }

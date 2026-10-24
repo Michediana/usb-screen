@@ -6,5 +6,6 @@ pub mod frame;
 pub mod layout;
 pub mod screen;
 pub mod shutdown;
+pub mod standby;
 pub mod stats;
 pub mod theme;

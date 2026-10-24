@@ -44,6 +44,11 @@ impl Shutdown {
     pub fn wait(&self, timeout: Duration) -> bool {
         unsafe { WaitForSingleObject(self.event, timeout.as_millis() as u32) == WAIT_OBJECT_0 }
     }
+
+    /// Per attendere l'arresto insieme ad altri eventi (vedi `standby`).
+    pub(crate) fn event(&self) -> HANDLE {
+        self.event
+    }
 }
 
 /// Chiede l'arresto all'istanza in esecuzione. `false` se non ce n'è nessuna.
