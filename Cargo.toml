@@ -1,0 +1,13 @@
+[package]
+name = "usb-screen"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4.45"
+embedded-graphics = "0.8.2"
+nvml-wrapper = "0.13.0"
+profont = "0.7.0"
+serialport = "4.10.1"
+sysinfo = "0.39.6"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Performance", "Win32_System_Threading"] }
