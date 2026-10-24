@@ -12,8 +12,12 @@ mod settings;
 #[allow(dead_code)]
 #[path = "../shutdown.rs"]
 mod shutdown;
+#[allow(dead_code)]
+#[path = "../theme.rs"]
+mod theme;
 
 use eframe::egui::{self, Color32, RichText};
+use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use settings::{Orientation, Settings};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -176,6 +180,21 @@ impl Panel {
             ui.add(egui::Slider::new(&mut self.edit.hz, 1..=5).suffix(" Hz"));
             ui.end_row();
 
+            ui.label("Tema");
+            ui.horizontal(|ui| {
+                let current = theme::find(&self.edit.theme).unwrap_or(&theme::ALL[0]);
+                egui::ComboBox::from_id_salt("tema").width(220.0).selected_text(current.label).show_ui(ui, |ui| {
+                    for t in &theme::ALL {
+                        ui.horizontal(|ui| {
+                            swatches(ui, t);
+                            ui.selectable_value(&mut self.edit.theme, t.key.to_string(), t.label);
+                        });
+                    }
+                });
+                swatches(ui, current);
+            });
+            ui.end_row();
+
             ui.label("Orientamento");
             egui::ComboBox::from_id_salt("orientamento").width(220.0).selected_text(self.edit.orientation.label()).show_ui(ui, |ui| {
                 for o in Orientation::ALL {
@@ -223,6 +242,20 @@ impl Panel {
             ui.label(RichText::new(text).monospace().small());
         });
     }
+}
+
+/// Anteprima dei colori principali di un tema.
+fn swatches(ui: &mut egui::Ui, t: &theme::Theme) {
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for c in [t.bg, t.card, t.cpu, t.gpu, t.ram, t.net] {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, color32(c));
+    }
+    ui.spacing_mut().item_spacing.x = 8.0;
+}
+
+fn color32(c: Rgb565) -> Color32 {
+    Color32::from_rgb(c.r() << 3 | c.r() >> 2, c.g() << 2 | c.g() >> 4, c.b() << 3 | c.b() >> 2)
 }
 
 impl eframe::App for Panel {

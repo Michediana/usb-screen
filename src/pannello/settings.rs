@@ -1,6 +1,7 @@
 //! Impostazioni della dashboard, salvate in `%APPDATA%\usb-screen\impostazioni.txt`
 //! come righe `chiave=valore` e tradotte negli argomenti di `usb-screen.exe`.
 
+use crate::theme;
 use std::path::PathBuf;
 use std::{fs, io};
 
@@ -41,12 +42,14 @@ pub struct Settings {
     pub brightness: u8,
     pub hz: u32,
     pub orientation: Orientation,
+    /// Chiave di `theme::ALL`.
+    pub theme: String,
 }
 
 /// Gli stessi valori predefiniti della riga di comando.
 impl Default for Settings {
     fn default() -> Self {
-        Self { port: None, brightness: 40, hz: 5, orientation: Orientation::Landscape }
+        Self { port: None, brightness: 40, hz: 5, orientation: Orientation::Landscape, theme: theme::ALL[0].key.into() }
     }
 }
 
@@ -64,6 +67,7 @@ impl Settings {
                 "porta" => s.port = (!value.is_empty() && value != "auto").then(|| value.to_string()),
                 "luminosita" => s.brightness = value.parse().map_or(s.brightness, |b: u8| b.min(100)),
                 "hz" => s.hz = value.parse().map_or(s.hz, |h: u32| h.clamp(1, 5)),
+                "tema" if theme::find(value).is_some() => s.theme = value.to_string(),
                 "orientamento" => s.orientation = Orientation::ALL.into_iter().find(|o| o.key() == value).unwrap_or(s.orientation),
                 _ => {}
             }
@@ -74,18 +78,19 @@ impl Settings {
     pub fn save(&self) -> io::Result<()> {
         fs::create_dir_all(dir())?;
         let text = format!(
-            "porta={}\nluminosita={}\nhz={}\norientamento={}\n",
+            "porta={}\nluminosita={}\nhz={}\norientamento={}\ntema={}\n",
             self.port.as_deref().unwrap_or("auto"),
             self.brightness,
             self.hz,
-            self.orientation.key()
+            self.orientation.key(),
+            self.theme
         );
         fs::write(dir().join("impostazioni.txt"), text)
     }
 
     /// Argomenti per `usb-screen.exe` (vedi l'intestazione di `src/main.rs`).
     pub fn args(&self) -> Vec<String> {
-        let mut args = vec![self.brightness.to_string(), format!("hz={}", self.hz)];
+        let mut args = vec![self.brightness.to_string(), format!("hz={}", self.hz), format!("tema={}", self.theme)];
         args.extend(self.port.clone());
         match self.orientation {
             Orientation::Landscape => {}

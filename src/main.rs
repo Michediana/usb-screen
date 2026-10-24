@@ -1,6 +1,6 @@
 //! Dashboard dei parametri di sistema per il Turing Smart Screen 3,5".
 //!
-//! Uso: cargo run --release -- [PORTA] [LUMINOSITÀ%] [hz=1..5] [v] [inv]
+//! Uso: cargo run --release -- [PORTA] [LUMINOSITÀ%] [hz=1..5] [tema=NOME] [v] [inv]
 //!      cargo run --release -- stop    (ferma in modo pulito l'istanza in esecuzione)
 //! Senza porta, lo schermo viene cercato automaticamente (VID 1A86, PID 5722).
 //! Predefinito orizzontale (480×320); "v" passa in verticale, "inv" ruota di 180°.
@@ -11,34 +11,29 @@ mod frame;
 mod screen;
 mod shutdown;
 mod stats;
+mod theme;
 
 use chrono::{Datelike, Local, Timelike};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
+use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use frame::Frame;
 use profont::{PROFONT_12_POINT, PROFONT_18_POINT, PROFONT_24_POINT};
 use screen::{Orientation, Screen};
 use shutdown::Shutdown;
 use stats::{Snapshot, Stats};
+use theme::{BarStyle, CardStyle, Theme};
+use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const BG: Rgb565 = rgb(10, 12, 18);
-const CARD: Rgb565 = rgb(24, 28, 38);
-const TRACK: Rgb565 = rgb(48, 54, 68);
-const TEXT: Rgb565 = rgb(235, 238, 245);
-const DIM: Rgb565 = rgb(140, 148, 165);
-const CPU: Rgb565 = rgb(0, 200, 255);
-const GPU: Rgb565 = rgb(118, 200, 0);
-const RAM: Rgb565 = rgb(190, 130, 255);
-const NET: Rgb565 = rgb(255, 160, 40);
-const HOT: Rgb565 = rgb(255, 70, 70);
+/// Tema scelto all'avvio, fisso per tutta l'esecuzione.
+static THEME: OnceLock<&'static Theme> = OnceLock::new();
 
-const fn rgb(r: u8, g: u8, b: u8) -> Rgb565 {
-    Rgb565::new(r >> 3, g >> 2, b >> 3)
+fn th() -> &'static Theme {
+    THEME.get().copied().unwrap_or(&theme::ALL[0])
 }
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -61,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Argomenti in qualsiasi ordine: un numero è la luminosità, "hz=N" la frequenza di
-    // aggiornamento, "v" e "inv" scelgono l'orientamento, il resto è la porta.
+    // aggiornamento, "tema=NOME" i colori, "v" e "inv" l'orientamento, il resto è la porta.
     let (mut port_arg, mut brightness, mut portrait, mut flipped) = (None, 40u8, false, false);
     let mut hz = MAX_HZ;
     for arg in std::env::args().skip(1) {
@@ -69,6 +64,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             brightness = b;
         } else if let Some(n) = arg.to_lowercase().strip_prefix("hz=").and_then(|n| n.parse().ok()) {
             hz = u32::clamp(n, 1, MAX_HZ);
+        } else if let Some(key) = arg.to_lowercase().strip_prefix("tema=") {
+            match theme::find(key) {
+                Some(t) => _ = THEME.set(t),
+                None => eprintln!("Tema \"{key}\" sconosciuto, uso quello predefinito."),
+            }
         } else if arg.eq_ignore_ascii_case("inv") {
             flipped = true;
         } else if arg.eq_ignore_ascii_case("v") {
@@ -151,7 +151,7 @@ fn run(
             last_stripe = Instant::now();
         }
         let snap = stats.sample();
-        frame.clear(BG).ok();
+        frame.clear(th().bg).ok();
         if landscape {
             draw_landscape(&mut frame, &snap);
         } else {
@@ -177,10 +177,10 @@ fn run(
 
 /// Ultimo fotogramma, per non lasciare a schermo valori fermi che sembrano veri.
 fn draw_stopped(fb: &mut Frame) {
-    fb.clear(BG).ok();
+    fb.clear(th().bg).ok();
     let size = fb.size();
     let (cx, cy) = (size.width as i32 / 2, size.height as i32 / 2);
-    text(fb, "Dashboard ferma", cx, cy - 15, &PROFONT_18_POINT, DIM, Alignment::Center);
+    text(fb, "Dashboard ferma", cx, cy - 15, &PROFONT_18_POINT, th().dim, Alignment::Center);
 }
 
 /// 480×320: CPU, RAM e rete a sinistra; GPU e dischi a destra.
@@ -191,7 +191,7 @@ fn draw_landscape(fb: &mut Frame, s: &Snapshot) {
     net(fb, Panel::new(6, 256, 232, 58), s);
     gpu(fb, Panel::new(242, 38, 232, 120), s);
     let p = Panel::new(242, 164, 232, 150);
-    card(fb, p, "DISCHI", "", NET, "");
+    card(fb, p, "DISCHI", "", th().net, "");
     disks(fb, p, p.y + 40, 4, s);
 }
 
@@ -231,17 +231,17 @@ fn header(fb: &mut Frame, y: i32) {
     let w = fb.size().width as i32;
     let now = Local::now();
     let day = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"][now.weekday().num_days_from_monday() as usize];
-    text(fb, &format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second()), 10, y, &PROFONT_24_POINT, TEXT, Alignment::Left);
-    text(fb, &format!("{day} {:02}/{:02}", now.day(), now.month()), w - 10, y + 8, &PROFONT_12_POINT, DIM, Alignment::Right);
+    text(fb, &format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second()), 10, y, &PROFONT_24_POINT, th().clock, Alignment::Left);
+    text(fb, &format!("{day} {:02}/{:02}", now.day(), now.month()), w - 10, y + 8, &PROFONT_12_POINT, th().dim, Alignment::Right);
 }
 
 fn cpu(fb: &mut Frame, p: Panel, s: &Snapshot) {
-    card(fb, p, "CPU", &s.cpu_name, CPU, &format!("{:.0}%", s.cpu_usage));
-    bar(fb, p, p.y + 40, 14, s.cpu_usage / 100.0, CPU);
+    card(fb, p, "CPU", &s.cpu_name, th().cpu, &format!("{:.0}%", s.cpu_usage));
+    bar(fb, p, p.y + 40, 14, s.cpu_usage / 100.0, th().cpu);
     core_bars(fb, p, p.y + 62, 24, &s.cpu_cores);
-    text(fb, &format!("{:.2} GHz", s.cpu_ghz), p.left(), p.y + 94, &PROFONT_12_POINT, DIM, Alignment::Left);
+    text(fb, &format!("{:.2} GHz", s.cpu_ghz), p.left(), p.y + 94, &PROFONT_12_POINT, th().dim, Alignment::Left);
     let busiest = s.cpu_cores.iter().copied().reduce(f32::max).unwrap_or(0.0);
-    text(fb, &format!("max core {busiest:.0}%"), p.right(), p.y + 94, &PROFONT_12_POINT, DIM, Alignment::Right);
+    text(fb, &format!("max core {busiest:.0}%"), p.right(), p.y + 94, &PROFONT_12_POINT, th().dim, Alignment::Right);
 }
 
 /// Una mini-barra verticale per core logico, riempita dal basso.
@@ -257,48 +257,39 @@ fn core_bars(fb: &mut Frame, p: Panel, y: i32, h: u32, cores: &[f32]) {
     let x0 = p.left() + (full - (bw * n + GAP * (n - 1))) / 2;
     for (i, &load) in cores.iter().enumerate() {
         let x = x0 + i as i32 * (bw + GAP);
-        let frac = (load / 100.0).clamp(0.0, 1.0);
-        let filled = (h as f32 * frac).round() as u32;
-        let color = if frac >= 0.9 { HOT } else { CPU };
-        Rectangle::new(Point::new(x, y), Size::new(bw as u32, h)).into_styled(PrimitiveStyle::with_fill(TRACK)).draw(fb).ok();
-        if filled > 0 {
-            Rectangle::new(Point::new(x, y + (h - filled) as i32), Size::new(bw as u32, filled))
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(fb)
-                .ok();
-        }
+        meter(fb, Rectangle::new(Point::new(x, y), Size::new(bw as u32, h)), load / 100.0, th().cpu, true);
     }
 }
 
 fn gpu(fb: &mut Frame, p: Panel, s: &Snapshot) {
     let Some(g) = &s.gpu else {
-        card(fb, p, "GPU", "", GPU, "");
-        text(fb, "NVML non disponibile", p.left(), p.y + 50, &PROFONT_12_POINT, DIM, Alignment::Left);
+        card(fb, p, "GPU", "", th().gpu, "");
+        text(fb, "NVML non disponibile", p.left(), p.y + 50, &PROFONT_12_POINT, th().dim, Alignment::Left);
         return;
     };
     let name = g.name.trim_start_matches("NVIDIA ").trim_start_matches("GeForce ");
-    card(fb, p, "GPU", name, GPU, &format!("{:.0}%", g.usage));
-    bar(fb, p, p.y + 40, 14, g.usage / 100.0, GPU);
-    let temp_color = if g.temp >= 80 { HOT } else { DIM };
+    card(fb, p, "GPU", name, th().gpu, &format!("{:.0}%", g.usage));
+    bar(fb, p, p.y + 40, 14, g.usage / 100.0, th().gpu);
+    let temp_color = if g.temp >= 80 { th().hot } else { th().dim };
     text(fb, &format!("{} C", g.temp), p.left(), p.y + 62, &PROFONT_12_POINT, temp_color, Alignment::Left);
-    text(fb, &format!("{:.0} W", g.power_w), p.right(), p.y + 62, &PROFONT_12_POINT, DIM, Alignment::Right);
+    text(fb, &format!("{:.0} W", g.power_w), p.right(), p.y + 62, &PROFONT_12_POINT, th().dim, Alignment::Right);
     let (used, total) = (g.mem_used as f64 / GIB, g.mem_total as f64 / GIB);
-    text(fb, &format!("VRAM {used:.1} / {total:.1} GB"), p.left(), p.y + 84, &PROFONT_12_POINT, DIM, Alignment::Left);
-    bar(fb, p, p.y + 106, 5, (used / total) as f32, GPU);
+    text(fb, &format!("VRAM {used:.1} / {total:.1} GB"), p.left(), p.y + 84, &PROFONT_12_POINT, th().dim, Alignment::Left);
+    bar(fb, p, p.y + 106, 5, (used / total) as f32, th().gpu);
 }
 
 fn ram(fb: &mut Frame, p: Panel, s: &Snapshot) {
     let frac = s.ram_used as f32 / s.ram_total.max(1) as f32;
-    card(fb, p, "RAM", "", RAM,&format!("{:.0}%", frac * 100.0));
-    bar(fb, p, p.y + 40, 14, frac, RAM);
+    card(fb, p, "RAM", "", th().ram,&format!("{:.0}%", frac * 100.0));
+    bar(fb, p, p.y + 40, 14, frac, th().ram);
     let (used, total) = (s.ram_used as f64 / GIB, s.ram_total as f64 / GIB);
-    text(fb, &format!("{used:.1} / {total:.1} GB"), p.left(), p.y + 62, &PROFONT_12_POINT, DIM, Alignment::Left);
+    text(fb, &format!("{used:.1} / {total:.1} GB"), p.left(), p.y + 62, &PROFONT_12_POINT, th().dim, Alignment::Left);
 }
 
 fn net(fb: &mut Frame, p: Panel, s: &Snapshot) {
-    card(fb, p, "RETE", "", NET, "");
-    text(fb, &format!("v {}", rate(s.net_down)), p.left(), p.y + 36, &PROFONT_12_POINT, TEXT, Alignment::Left);
-    text(fb, &format!("^ {}", rate(s.net_up)), p.right(), p.y + 36, &PROFONT_12_POINT, TEXT, Alignment::Right);
+    card(fb, p, "RETE", "", th().net, "");
+    text(fb, &format!("v {}", rate(s.net_down)), p.left(), p.y + 36, &PROFONT_12_POINT, th().text, Alignment::Left);
+    text(fb, &format!("^ {}", rate(s.net_up)), p.right(), p.y + 36, &PROFONT_12_POINT, th().text, Alignment::Right);
 }
 
 /// Una riga per disco (nome, usato / totale) con barra sottile, a partire da `y`.
@@ -306,22 +297,29 @@ fn disks(fb: &mut Frame, p: Panel, y: i32, max: usize, s: &Snapshot) {
     for (i, (mount, used, total)) in s.disks.iter().take(max).enumerate() {
         let dy = y + i as i32 * 26;
         let (u, t) = (*used as f64 / GIB, *total as f64 / GIB);
-        text(fb, mount.trim_end_matches('\\'), p.left(), dy, &PROFONT_12_POINT, DIM, Alignment::Left);
-        text(fb, &format!("{u:.0} / {t:.0} GB"), p.right(), dy, &PROFONT_12_POINT, DIM, Alignment::Right);
-        bar(fb, p, dy + 17, 5, (u / t) as f32, NET);
+        text(fb, mount.trim_end_matches('\\'), p.left(), dy, &PROFONT_12_POINT, th().dim, Alignment::Left);
+        text(fb, &format!("{u:.0} / {t:.0} GB"), p.right(), dy, &PROFONT_12_POINT, th().dim, Alignment::Right);
+        bar(fb, p, dy + 17, 5, (u / t) as f32, th().net);
     }
 }
 
 /// Riquadro con titolo colorato a sinistra, eventuale sottotitolo piccolo accanto
 /// (es. il modello) e valore grande a destra.
 fn card(fb: &mut Frame, p: Panel, title: &str, subtitle: &str, accent: Rgb565, value: &str) {
-    RoundedRectangle::with_equal_corners(Rectangle::new(Point::new(p.x, p.y), Size::new(p.w, p.h)), Size::new(8, 8))
-        .into_styled(PrimitiveStyle::with_fill(CARD))
-        .draw(fb)
-        .ok();
-    Rectangle::new(Point::new(p.x, p.y + 8), Size::new(3, p.h - 16)).into_styled(PrimitiveStyle::with_fill(accent)).draw(fb).ok();
+    let t = th();
+    let shape = RoundedRectangle::with_equal_corners(Rectangle::new(Point::new(p.x, p.y), Size::new(p.w, p.h)), Size::new(t.radius, t.radius));
+    match t.card_style {
+        CardStyle::Filled => {
+            shape.into_styled(PrimitiveStyle::with_fill(t.card)).draw(fb).ok();
+            Rectangle::new(Point::new(p.x, p.y + 8), Size::new(3, p.h - 16)).into_styled(PrimitiveStyle::with_fill(accent)).draw(fb).ok();
+        }
+        CardStyle::Outline => {
+            let style = PrimitiveStyleBuilder::new().fill_color(t.card).stroke_color(accent).stroke_width(1).build();
+            shape.into_styled(style).draw(fb).ok();
+        }
+    }
     text(fb, title, p.left(), p.y + 8, &PROFONT_18_POINT, accent, Alignment::Left);
-    text(fb, value, p.right(), p.y + 4, &PROFONT_24_POINT, TEXT, Alignment::Right);
+    text(fb, value, p.right(), p.y + 4, &PROFONT_24_POINT, th().text, Alignment::Right);
     if !subtitle.is_empty() {
         // Spazio tra il titolo e il valore più largo possibile ("100%"), così il
         // sottotitolo non cambia lunghezza quando cambia il valore.
@@ -329,7 +327,7 @@ fn card(fb: &mut Frame, p: Panel, title: &str, subtitle: &str, accent: Rgb565, v
         let end = p.right() - width("100%", &PROFONT_24_POINT) - 6;
         let max_chars = ((end - x) / width("x", &PROFONT_12_POINT)).max(0) as usize;
         let fitted: String = subtitle.chars().take(max_chars).collect();
-        text(fb, fitted.trim_end(), x, p.y + 14, &PROFONT_12_POINT, DIM, Alignment::Left);
+        text(fb, fitted.trim_end(), x, p.y + 14, &PROFONT_12_POINT, th().dim, Alignment::Left);
     }
 }
 
@@ -338,16 +336,66 @@ fn width(s: &str, font: &MonoFont<'static>) -> i32 {
     n * font.character_size.width as i32 + (n - 1).max(0) * font.character_spacing as i32
 }
 
-/// Barra orizzontale a tutta larghezza del riquadro; diventa rossa oltre il 90%.
+/// Barra orizzontale a tutta larghezza del riquadro.
 fn bar(fb: &mut Frame, p: Panel, y: i32, h: u32, frac: f32, color: Rgb565) {
     let full = (p.right() - p.left()) as u32;
+    meter(fb, Rectangle::new(Point::new(p.left(), y), Size::new(full, h)), frac, color, false);
+}
+
+/// Indicatore nello stile del tema, riempito da sinistra (o dal basso se `vertical`);
+/// diventa del colore di allarme oltre il 90%.
+fn meter(fb: &mut Frame, r: Rectangle, frac: f32, color: Rgb565, vertical: bool) {
+    let t = th();
     let frac = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
-    let color = if frac >= 0.9 { HOT } else { color };
-    Rectangle::new(Point::new(p.left(), y), Size::new(full, h)).into_styled(PrimitiveStyle::with_fill(TRACK)).draw(fb).ok();
-    let filled = (full as f32 * frac).round() as u32;
-    if filled > 0 {
-        Rectangle::new(Point::new(p.left(), y), Size::new(filled, h)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb).ok();
+    let hot = frac >= 0.9;
+    let color = if hot { t.hot } else { color };
+    let len = if vertical { r.size.height } else { r.size.width };
+    let filled = (len as f32 * frac).round() as u32;
+    // Tratto [a, b) misurato dall'inizio della barra.
+    let span = |a: u32, b: u32| {
+        if vertical {
+            Rectangle::new(r.top_left + Point::new(0, (len - b) as i32), Size::new(r.size.width, b - a))
+        } else {
+            Rectangle::new(r.top_left + Point::new(a as i32, 0), Size::new(b - a, r.size.height))
+        }
+    };
+    let fill = |fb: &mut Frame, rect: Rectangle, c: Rgb565| {
+        rect.into_styled(PrimitiveStyle::with_fill(c)).draw(fb).ok();
+    };
+    match t.bar_style {
+        BarStyle::Solid => {
+            fill(fb, r, t.track);
+            if filled > 0 {
+                fill(fb, span(0, filled), color);
+            }
+        }
+        BarStyle::Segmented => {
+            // Gli spazi tra i blocchi lasciano vedere il riquadro sotto.
+            let (seg, gap) = if vertical { (2, 1) } else { (6, 2) };
+            for a in (0..len).step_by((seg + gap) as usize) {
+                let b = (a + seg).min(len);
+                let lit = a + (b - a) / 2 < filled;
+                fill(fb, span(a, b), if lit { color } else { t.track });
+            }
+        }
+        BarStyle::Gradient(end) => {
+            fill(fb, r, t.track);
+            // Il colore dipende dalla posizione lungo tutta la barra, non dal valore:
+            // salendo si scopre la sfumatura invece di comprimerla.
+            if hot {
+                fill(fb, span(0, filled), color);
+                return;
+            }
+            for i in 0..filled {
+                fill(fb, span(i, i + 1), lerp(color, end, i as f32 / (len - 1).max(1) as f32));
+            }
+        }
     }
+}
+
+fn lerp(a: Rgb565, b: Rgb565, k: f32) -> Rgb565 {
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
+    Rgb565::new(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
 fn text(fb: &mut Frame, s: &str, x: i32, y: i32, font: &MonoFont<'static>, color: Rgb565, align: Alignment) {
@@ -361,3 +409,4 @@ fn rate(bytes_per_sec: f64) -> String {
         b => format!("{:.0} KB/s", b / 1024.0),
     }
 }
+
