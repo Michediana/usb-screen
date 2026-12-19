@@ -1,4 +1,4 @@
-//! Parti comuni alla dashboard (`usb-screen`) e al pannello (`usb-screen-pannello`).
+//! Parti comuni alla dashboard e al pannello (entrambi in `usb-screen.exe`).
 
 pub mod cpufreq;
 pub mod draw;

@@ -1,5 +1,5 @@
 //! Impostazioni della dashboard, salvate in `%APPDATA%\usb-screen\impostazioni.txt`
-//! come righe `chiave=valore` e tradotte negli argomenti di `usb-screen.exe`.
+//! come righe `chiave=valore` e tradotte negli argomenti di `usb-screen --dashboard`.
 
 use usb_screen::theme;
 use std::path::PathBuf;
@@ -88,7 +88,7 @@ impl Settings {
         fs::write(dir().join("impostazioni.txt"), text)
     }
 
-    /// Argomenti per `usb-screen.exe` (vedi l'intestazione di `src/main.rs`).
+    /// Argomenti per `usb-screen --dashboard` (vedi l'intestazione di `src/dashboard.rs`).
     pub fn args(&self) -> Vec<String> {
         let mut args = vec![
             self.brightness.to_string(),

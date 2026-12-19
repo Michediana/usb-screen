@@ -51,6 +51,15 @@ impl Shutdown {
     }
 }
 
+impl Drop for Shutdown {
+    /// Chiudendo l'ultimo handle l'evento con nome sparisce: da qui in poi `is_running`
+    /// risponde `false` e può partire una nuova istanza.
+    fn drop(&mut self) {
+        EVENT.store(0, Ordering::SeqCst);
+        unsafe { CloseHandle(self.event) };
+    }
+}
+
 /// Chiede l'arresto all'istanza in esecuzione. `false` se non ce n'è nessuna.
 pub fn request_stop() -> bool {
     let name = wide(EVENT_NAME);

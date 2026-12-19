@@ -1,5 +1,5 @@
 //! Avvio automatico con Windows tramite la chiave `Run` dell'utente corrente: all'accesso
-//! viene lanciato il pannello con `--avvio`, che avvia la dashboard nascosta ed esce.
+//! viene lanciato `usb-screen --avvio`, che avvia la dashboard nascosta ed esce.
 
 use std::ffi::c_void;
 use std::ptr::null_mut;

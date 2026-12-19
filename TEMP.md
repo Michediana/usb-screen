@@ -77,8 +77,8 @@ Dipendenze: nessun crate nuovo. Bastano le feature di windows-sys per `LoadLibra
 
 ### Amministratore e avvio automatico
 
-L'accesso al driver richiede che **il processo della dashboard** (`usb-screen.exe`, non il
-pannello) giri come amministratore.
+L'accesso al driver richiede che **il processo della dashboard** (`usb-screen.exe --dashboard`,
+non il pannello, che è lo stesso eseguibile senza argomenti) giri come amministratore.
 
 - Oggi l'avvio automatico usa la chiave `Run` di HKCU (`src/pannello/autostart.rs`). Da lì
   Windows **non** avvia programmi che richiedono l'elevazione.

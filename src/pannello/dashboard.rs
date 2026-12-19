@@ -1,7 +1,7 @@
-//! Avvio e arresto di `usb-screen.exe`, che sta nella stessa cartella del pannello.
+//! Avvio e arresto della dashboard: lo stesso eseguibile del pannello, lanciato con `--dashboard`.
 //! Gira senza finestra; il suo output finisce nel registro `dashboard.log`.
 
-use crate::settings::{self, Settings};
+use super::settings::{self, Settings};
 use usb_screen::shutdown;
 use std::fs::{self, File};
 use std::os::windows::process::CommandExt;
@@ -16,15 +16,13 @@ pub fn is_running() -> bool {
 }
 
 pub fn start(s: &Settings) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("usb-screen.exe");
-    if !exe.exists() {
-        return Err(format!("{} non trovato", exe.display()));
-    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     fs::create_dir_all(settings::dir()).map_err(|e| e.to_string())?;
     // Il registro riparte da zero a ogni avvio, così non cresce all'infinito.
     let log = File::create(settings::log_path()).map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
     Command::new(exe)
+        .arg(crate::DASHBOARD_FLAG)
         .args(s.args())
         .stdin(Stdio::null())
         .stdout(log)

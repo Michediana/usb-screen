@@ -1,15 +1,17 @@
 //! Dashboard dei parametri di sistema per il Turing Smart Screen 3,5".
 //!
-//! Uso: cargo run --release -- [PORTA] [LUMINOSITÀ%] [hz=1..5] [tema=NOME] [layout=FILE] [v] [inv]
-//!      cargo run --release -- stop    (ferma in modo pulito l'istanza in esecuzione)
+//! Uso: usb-screen --dashboard [PORTA] [LUMINOSITÀ%] [hz=1..5] [tema=NOME] [layout=FILE] [v] [inv]
+//!      usb-screen stop    (ferma in modo pulito l'istanza in esecuzione)
 //! Prima dello standby del PC sullo schermo compare un avviso (vedi `standby.rs`).
 //! Senza porta, lo schermo viene cercato automaticamente (VID 1A86, PID 5722).
 //! Predefinito orizzontale (480×320); "v" passa in verticale, "inv" ruota di 180°.
 //! Con layout=FILE i widget seguono quel file (vedi `layout.rs`), ricaricato quando cambia.
-//! Impostazioni e avvio con Windows si gestiscono dal pannello: usb-screen-pannello.
+//! Impostazioni e avvio con Windows si gestiscono dal pannello (`usb-screen` senza argomenti).
 
+use crate::tray::{self, Tray};
 use chrono::{Local, Timelike};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 use usb_screen::draw::{self, History};
@@ -25,15 +27,17 @@ const REPORT_SECS: u64 = 60;
 /// Oltre i 5 Hz il carico CPU letto da sysinfo non è più affidabile (serve ≥ 200 ms tra due letture).
 const MAX_HZ: u32 = 5;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).is_some_and(|a| a.eq_ignore_ascii_case("stop")) {
-        if shutdown::request_stop() {
-            println!("Arresto richiesto: la dashboard si ferma dopo il fotogramma in corso.");
-        } else {
-            println!("Nessuna dashboard in esecuzione.");
-        }
-        return Ok(());
+/// `usb-screen stop`: chiede l'arresto dell'istanza in esecuzione.
+pub fn stop() {
+    if shutdown::request_stop() {
+        println!("Arresto richiesto: la dashboard si ferma dopo il fotogramma in corso.");
+    } else {
+        println!("Nessuna dashboard in esecuzione.");
     }
+}
+
+/// Avvia la dashboard con gli argomenti dati (senza `--dashboard`).
+pub fn main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let Some(stop) = Shutdown::install() else {
         eprintln!("La dashboard è già in esecuzione (per fermarla: usb-screen stop).");
         return Ok(());
@@ -42,6 +46,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if standby.is_none() {
         eprintln!("Avviso di standby non disponibile.");
     }
+    let tray = Tray::install();
+    if tray.is_none() {
+        eprintln!("Icona nell'area di notifica non disponibile.");
+    }
+    let restart_args = args.clone();
 
     // Argomenti in qualsiasi ordine: un numero è la luminosità, "hz=N" la frequenza di
     // aggiornamento, "tema=NOME" i colori, "v" e "inv" l'orientamento, il resto è la porta.
@@ -49,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut hz = MAX_HZ;
     let mut theme = &theme::ALL[0];
     let mut layout_path = None;
-    for arg in std::env::args().skip(1) {
+    for arg in args {
         if let Ok(b) = arg.parse() {
             brightness = b;
         } else if let Some(n) = arg.to_lowercase().strip_prefix("hz=").and_then(|n| n.parse().ok()) {
@@ -103,6 +112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+    if let Some(tray) = tray {
+        tray.remove();
+    }
+    if tray::restart_requested() {
+        // L'evento con nome va chiuso prima, altrimenti la nuova istanza crede che
+        // questa sia ancora in esecuzione ed esce subito. Output e registro restano gli stessi.
+        drop(stop);
+        println!("Riavvio della dashboard...");
+        Command::new(std::env::current_exe()?).arg(crate::DASHBOARD_FLAG).args(restart_args).spawn()?;
+        return Ok(());
     }
     println!("Dashboard fermata.");
     Ok(())

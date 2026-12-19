@@ -1,7 +1,7 @@
 //! Editor del layout: anteprima vera della dashboard (stesso codice di disegno, dati reali)
 //! con i widget da selezionare, trascinare e ridimensionare.
 
-use crate::settings;
+use super::settings;
 use eframe::egui::{self, Button, Color32, CursorIcon, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, pos2, vec2};
 use std::time::{Duration, Instant};
 use usb_screen::draw::{self, History};

@@ -1,11 +1,9 @@
 //! Pannello di controllo della dashboard: avvio/arresto, impostazioni, avvio automatico
 //! e editor del layout.
 //!
-//! Uso: usb-screen-pannello            (apre la finestra)
-//!      usb-screen-pannello --avvio    (avvia la dashboard con le impostazioni salvate ed esce;
+//! Uso: usb-screen            (apre la finestra)
+//!      usb-screen --avvio    (avvia la dashboard con le impostazioni salvate ed esce;
 //!                                      è il comando registrato per l'avvio con Windows)
-
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
 mod dashboard;
@@ -23,15 +21,24 @@ use usb_screen::theme;
 const USB_VID: u16 = 0x1A86;
 const USB_PID: u16 = 0x5722;
 
-fn main() -> eframe::Result {
-    if std::env::args().any(|a| a == autostart::FLAG) {
-        if !dashboard::is_running() {
-            dashboard::start(&Settings::load()).ok();
-        }
-        return Ok(());
+pub use autostart::FLAG as AUTOSTART_FLAG;
+
+/// `usb-screen --avvio`: avvia la dashboard con le impostazioni salvate, se non è già attiva.
+pub fn autostart() {
+    if !dashboard::is_running() {
+        dashboard::start(&Settings::load()).ok();
     }
+}
+
+/// Icona della finestra (barra del titolo e delle applicazioni), la stessa dell'exe.
+fn app_icon() -> egui::IconData {
+    const SIZE: u32 = 64;
+    egui::IconData { rgba: crate::icon::rgba(SIZE), width: SIZE, height: SIZE }
+}
+
+pub fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 860.0]).with_min_inner_size([520.0, 600.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 860.0]).with_min_inner_size([520.0, 600.0]).with_icon(app_icon()),
         ..Default::default()
     };
     eframe::run_native("USB Screen", options, Box::new(|_| Ok(Box::new(Panel::new()))))
