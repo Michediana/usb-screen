@@ -20,6 +20,16 @@ const LINE: i32 = 15;
 /// Campioni tenuti per i grafici (uno al secondo): bastano per il riquadro più largo.
 const HISTORY: usize = 480;
 
+/// Temperatura della CPU (°C) da cui il valore diventa rosso.
+const HOT_CPU: f32 = 85.0;
+/// Estremi del tachimetro della temperatura, in °C.
+const GAUGE_MIN: f32 = 20.0;
+const GAUGE_MAX: f32 = 100.0;
+/// Altezza dell'arco di 270° rispetto al diametro.
+const GAUGE_HEIGHT: f32 = 0.854;
+/// Tacche nei temi a blocchetti: una ogni 5 °C.
+const GAUGE_TICKS: f32 = 16.0;
+
 /// Storico dei valori per i widget grafico, dal più vecchio al più recente.
 #[derive(Default)]
 pub struct History {
@@ -182,33 +192,89 @@ impl<D: DrawTarget<Color = Rgb565>> Canvas<'_, D> {
         }
         self.bar(p, y, 14, s.cpu_usage / 100.0, t.cpu);
         y += 22;
+        let chars = |n: usize| width(&"x".repeat(n), &PROFONT_12_POINT);
+        // Tachimetro a destra, alto quanto barre dei core e testo insieme. In basso è aperto,
+        // quindi il diametro può superare l'altezza disponibile. Serve posto a sinistra per i GHz.
+        let room = p.y + p.h as i32 - 6 - y;
+        let dia = ((room as f32 / GAUGE_HEIGHT) as i32).min((p.right() - p.left()) / 3);
+        let mut left = p;
+        let gauge = dia >= 44 && p.right() - p.left() - dia - 8 >= chars(8);
+        if gauge {
+            self.gauge(p.right() - dia, y, dia, s.cpu_temp);
+            left.w -= dia as u32 + 8;
+        }
         // Le barre dei core solo se resta posto anche per la riga di testo sotto.
         if p.fits(y, 32 + LINE) {
-            self.core_bars(p, y, 24, &s.cpu_cores);
+            self.core_bars(left, y, 24, &s.cpu_cores);
             y += 32;
         }
         if p.fits(y, LINE) {
             self.text(&format!("{:.2} GHz", s.cpu_ghz), p.left(), y, &PROFONT_12_POINT, t.dim, Alignment::Left);
-            let busiest = s.cpu_cores.iter().copied().reduce(f32::max).unwrap_or(0.0);
-            // Temperatura al centro; nei riquadri stretti l'etichetta a destra si accorcia o sparisce.
-            let temp_color = if s.cpu_temp.is_some_and(|c| c >= 85.0) { t.hot } else { t.dim };
-            let inner = p.right() - p.left();
-            let chars = |n: usize| width(&"x".repeat(n), &PROFONT_12_POINT);
-            let unit = if chars(8 + 1 + 5) <= inner { " C" } else { "C" };
-            let temp = s.cpu_temp.map_or(format!("--{unit}"), |c| format!("{c:.0}{unit}"));
-            // Larghezze massime ("4.85 GHz", "100 C", "max core 100%"), così nulla si sposta coi valori.
-            let label = ["max core ", "max "].into_iter().find(|l| chars(8 + 2 + 5 + 2 + l.len() + 4) <= inner);
-            let temp_right = match label {
-                Some(l) => {
-                    self.text(&format!("{l}{busiest:.0}%"), p.right(), y, &PROFONT_12_POINT, t.dim, Alignment::Right);
-                    // A metà dello spazio libero tra i due testi.
-                    let (free_start, free_end) = (p.left() + chars(8), p.right() - chars(l.len() + 4));
-                    (free_start + free_end + chars(5)) / 2
-                }
-                None => p.right(),
-            };
-            self.text(&temp, temp_right, y, &PROFONT_12_POINT, temp_color, Alignment::Right);
+            if !gauge {
+                // Senza posto per il tachimetro la temperatura resta scritta.
+                let temp = s.cpu_temp.map_or("--C".into(), |c| format!("{c:.0}C"));
+                let color = if s.cpu_temp.is_some_and(|c| c >= HOT_CPU) { t.hot } else { t.dim };
+                self.text(&temp, p.right(), y, &PROFONT_12_POINT, color, Alignment::Right);
+            } else if chars(8 + 1 + 8) <= left.right() - left.left() {
+                let busiest = s.cpu_cores.iter().copied().reduce(f32::max).unwrap_or(0.0);
+                self.text(&format!("max {busiest:.0}%"), left.right(), y, &PROFONT_12_POINT, t.dim, Alignment::Right);
+            }
         }
+    }
+
+    /// Tachimetro della temperatura: arco di 270° aperto in basso che si riempie in senso
+    /// orario, con la zona calda segnata sul fondo come il fuorigiri di un contagiri.
+    fn gauge(&mut self, x: i32, y: i32, dia: i32, temp: Option<f32>) {
+        let t = self.t;
+        // Gradi interi: l'arco cambia solo insieme al numero e si inviano meno pixel.
+        let temp = temp.map(f32::round);
+        let frac = |c: f32| ((c - GAUGE_MIN) / (GAUGE_MAX - GAUGE_MIN)).clamp(0.0, 1.0);
+        let (value, redline) = (temp.map_or(0.0, frac), frac(HOT_CPU));
+        let hot = temp.is_some_and(|c| c >= HOT_CPU);
+        let r = dia as f32 / 2.0;
+        let thick = (r * 0.24).max(5.0);
+        for py in 0..(dia as f32 * GAUGE_HEIGHT).ceil() as i32 {
+            for px in 0..dia {
+                let (dx, dy) = (px as f32 + 0.5 - r, py as f32 + 0.5 - r);
+                let d = dx.hypot(dy);
+                // Copertura del pixel, per bordi senza scalini.
+                let cover = (r - d + 0.5).min(d - (r - thick) + 0.5).clamp(0.0, 1.0);
+                // Posizione lungo l'arco: 0 in basso a sinistra, 1 in basso a destra.
+                let pos = (dy.atan2(dx).to_degrees() - 135.0).rem_euclid(360.0) / 270.0;
+                if cover == 0.0 || pos > 1.0 {
+                    continue;
+                }
+                // Tacche separate nei temi a blocchetti.
+                if t.bar_style == BarStyle::Segmented && (pos * GAUGE_TICKS).fract() > 0.75 {
+                    continue;
+                }
+                let color = if pos < value {
+                    match t.bar_style {
+                        _ if hot => t.hot,
+                        BarStyle::Gradient(end) => lerp(t.cpu, end, pos),
+                        _ => t.cpu,
+                    }
+                } else if pos >= redline {
+                    lerp(t.track, t.hot, 0.45)
+                } else {
+                    t.track
+                };
+                self.fill(Rectangle::new(Point::new(x + px, y + py), Size::new(1, 1)), lerp(t.card, color, cover));
+            }
+        }
+        let text = temp.map_or("--".into(), |c| format!("{c:.0}"));
+        // Il carattere più grande che sta dentro l'anello.
+        let inner = 2.0 * (r - thick) - 4.0;
+        let font = [&PROFONT_24_POINT, &PROFONT_18_POINT, &PROFONT_12_POINT]
+            .into_iter()
+            .find(|f| (width(&text, f) as f32).hypot(f.character_size.height as f32 * 0.6) <= inner)
+            .unwrap_or(&PROFONT_12_POINT);
+        // Un po' sopra il centro, per staccarsi dall'unità.
+        let (cx, cy) = (x + dia / 2, y + dia / 2 - 2);
+        let color = if hot { t.hot } else { t.text };
+        self.text(&text, cx, cy - font.character_size.height as i32 / 2, font, color, Alignment::Center);
+        // L'unità sta nell'apertura in basso.
+        self.text("C", cx, y + (dia as f32 * GAUGE_HEIGHT) as i32 - 11, &PROFONT_12_POINT, t.dim, Alignment::Center);
     }
 
     /// Una mini-barra verticale per core logico, riempita dal basso.
