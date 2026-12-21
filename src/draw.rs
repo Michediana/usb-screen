@@ -190,7 +190,24 @@ impl<D: DrawTarget<Color = Rgb565>> Canvas<'_, D> {
         if p.fits(y, LINE) {
             self.text(&format!("{:.2} GHz", s.cpu_ghz), p.left(), y, &PROFONT_12_POINT, t.dim, Alignment::Left);
             let busiest = s.cpu_cores.iter().copied().reduce(f32::max).unwrap_or(0.0);
-            self.text(&format!("max core {busiest:.0}%"), p.right(), y, &PROFONT_12_POINT, t.dim, Alignment::Right);
+            // Temperatura al centro; nei riquadri stretti l'etichetta a destra si accorcia o sparisce.
+            let temp_color = if s.cpu_temp.is_some_and(|c| c >= 85.0) { t.hot } else { t.dim };
+            let inner = p.right() - p.left();
+            let chars = |n: usize| width(&"x".repeat(n), &PROFONT_12_POINT);
+            let unit = if chars(8 + 1 + 5) <= inner { " C" } else { "C" };
+            let temp = s.cpu_temp.map_or(format!("--{unit}"), |c| format!("{c:.0}{unit}"));
+            // Larghezze massime ("4.85 GHz", "100 C", "max core 100%"), così nulla si sposta coi valori.
+            let label = ["max core ", "max "].into_iter().find(|l| chars(8 + 2 + 5 + 2 + l.len() + 4) <= inner);
+            let temp_right = match label {
+                Some(l) => {
+                    self.text(&format!("{l}{busiest:.0}%"), p.right(), y, &PROFONT_12_POINT, t.dim, Alignment::Right);
+                    // A metà dello spazio libero tra i due testi.
+                    let (free_start, free_end) = (p.left() + chars(8), p.right() - chars(l.len() + 4));
+                    (free_start + free_end + chars(5)) / 2
+                }
+                None => p.right(),
+            };
+            self.text(&temp, temp_right, y, &PROFONT_12_POINT, temp_color, Alignment::Right);
         }
     }
 

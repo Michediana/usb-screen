@@ -1,7 +1,9 @@
 //! Raccolta dei parametri di sistema: CPU, RAM, dischi e rete con sysinfo, frequenza reale
-//! dai contatori di Windows, GPU NVIDIA con NVML. Nessun programma esterno richiesto.
+//! dai contatori di Windows, GPU NVIDIA con NVML. Nessun programma esterno richiesto, tranne
+//! il sensore facoltativo per la temperatura della CPU (vedi `cputemp_shared`).
 
 use crate::cpufreq::CpuFreq;
+use crate::cputemp_shared::Reader;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::Nvml;
 use std::time::Instant;
@@ -20,6 +22,8 @@ pub struct Snapshot {
     pub cpu_name: String,
     pub cpu_usage: f32,
     pub cpu_ghz: f32,
+    /// °C, `None` se il sensore non è attivo.
+    pub cpu_temp: Option<f32>,
     /// Carico di ogni core logico, in percentuale.
     pub cpu_cores: Vec<f32>,
     pub ram_used: u64,
@@ -38,6 +42,7 @@ pub struct Stats {
     networks: Networks,
     disks: Disks,
     freq: Option<CpuFreq>,
+    cpu_temp: Reader,
     nvml: Option<Nvml>,
     last: Instant,
     last_disks: Instant,
@@ -53,6 +58,7 @@ impl Stats {
             networks: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             freq: CpuFreq::new(),
+            cpu_temp: Reader::default(),
             // Se manca il driver NVIDIA la sezione GPU viene semplicemente nascosta.
             nvml: Nvml::init().ok(),
             last: Instant::now(),
@@ -98,6 +104,7 @@ impl Stats {
             cpu_name: self.cpu_name.clone(),
             cpu_usage: self.sys.global_cpu_usage(),
             cpu_ghz,
+            cpu_temp: self.cpu_temp.read(),
             cpu_cores: self.sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),

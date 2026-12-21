@@ -1,5 +1,9 @@
 # Temp - Come leggere la temperatura della CPU
 
+> **Realizzato** (dicembre 2026), con una differenza rispetto al piano qui sotto: gira come
+> amministratore solo un piccolo processo sensore (`src/sensore.rs`), non la dashboard.
+> L'avvio automatico della dashboard non è cambiato. PawnIO è incluso nell'eseguibile.
+
 ## Stato attuale del progetto
 
 Il progetto legge alcuni dati della CPU ma **non legge la temperatura**:

@@ -5,6 +5,9 @@
 //!                                           è il comando registrato per l'avvio con Windows)
 //!      usb-screen --dashboard [ARGOMENTI]  (dashboard, vedi `src/dashboard.rs`)
 //!      usb-screen stop                     (ferma la dashboard in esecuzione)
+//!      usb-screen --sensore                (temperatura della CPU, vedi `src/sensore.rs`; lo avvia
+//!                                           un'attività pianificata, come amministratore)
+//!      usb-screen --installa-sensore | --rimuovi-sensore  (lanciati dal pannello, con UAC)
 //! Per compatibilità, qualsiasi altro argomento avvia la dashboard come `--dashboard`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -12,6 +15,7 @@
 mod dashboard;
 mod icon;
 mod pannello;
+mod sensore;
 mod tray;
 
 use std::process::ExitCode;
@@ -28,6 +32,12 @@ fn main() -> ExitCode {
         };
     }
     attach_parent_console();
+    match args[0].as_str() {
+        sensore::RUN_FLAG => return sensore::run(),
+        sensore::INSTALL_FLAG => return sensore::install(),
+        sensore::REMOVE_FLAG => return sensore::remove(),
+        _ => {}
+    }
     if args[0] == pannello::AUTOSTART_FLAG {
         pannello::autostart();
         return ExitCode::SUCCESS;

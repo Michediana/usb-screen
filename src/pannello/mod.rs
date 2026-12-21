@@ -12,10 +12,12 @@ mod settings;
 
 use eframe::egui::{self, Color32, RichText};
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+use crate::sensore;
 use editor::Editor;
 use settings::{Orientation, Settings};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use usb_screen::cputemp_shared::Reader;
 use usb_screen::theme;
 
 const USB_VID: u16 = 0x1A86;
@@ -57,6 +59,10 @@ struct Panel {
     edit: Settings,
     saved: Settings,
     autostart: bool,
+    /// Sensore della temperatura della CPU: installato, e ultimo valore letto.
+    sensor: bool,
+    cpu_temp: Option<f32>,
+    temp_reader: Reader,
     ports: Vec<String>,
     detected: Option<String>,
     running: bool,
@@ -76,6 +82,9 @@ impl Panel {
             edit: saved.clone(),
             saved,
             autostart: autostart::is_enabled(),
+            sensor: false,
+            cpu_temp: None,
+            temp_reader: Reader::default(),
             ports: Vec::new(),
             detected: None,
             running: false,
@@ -101,6 +110,8 @@ impl Panel {
     /// Stato della dashboard e coda del registro.
     fn poll(&mut self) {
         self.running = dashboard::is_running();
+        self.sensor = sensore::is_installed();
+        self.cpu_temp = self.temp_reader.read();
         let text = std::fs::read_to_string(settings::log_path()).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         self.log = lines[lines.len().saturating_sub(200)..].join("\n");
@@ -117,7 +128,7 @@ impl Panel {
             match self.job.take().unwrap().join() {
                 Ok(Err(e)) => self.message = Some((e, true)),
                 Err(_) => self.message = Some(("operazione interrotta".into(), true)),
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => self.message = None,
             }
             self.poll();
         }
@@ -162,6 +173,27 @@ impl Panel {
             }
             self.autostart = autostart::is_enabled();
         }
+        self.sensor_option(ui);
+    }
+
+    fn sensor_option(&mut self, ui: &mut egui::Ui) {
+        // Se è già installato si deve poter rimuovere comunque.
+        let available = sensore::is_supported() || self.sensor;
+        ui.horizontal(|ui| {
+            let mut on = self.sensor;
+            let checkbox = ui
+                .add_enabled(available && self.job.is_none(), egui::Checkbox::new(&mut on, "Temperatura della CPU"))
+                .on_hover_text("Installa il driver PawnIO, se manca, e un piccolo sensore che parte con Windows.\nWindows chiede la conferma dell'amministratore.")
+                .on_disabled_hover_text(if available { "Operazione in corso" } else { "Disponibile solo per CPU AMD Ryzen" });
+            if checkbox.changed() {
+                let text = if on { "Attivazione della temperatura CPU..." } else { "Rimozione del sensore..." };
+                self.spawn(text, move || sensore::set_installed(on));
+            }
+            if self.sensor && self.job.is_none() {
+                let text = self.cpu_temp.map_or("in attesa del sensore...".into(), |t| format!("{t:.0} °C"));
+                ui.label(RichText::new(text).weak());
+            }
+        });
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
